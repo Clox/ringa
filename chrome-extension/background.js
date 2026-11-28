@@ -1,3 +1,5 @@
+importScripts("image-payload.js");
+
 const ENDPOINT = "http://127.0.0.1:8765/message";
 const DIAL_MENU_ID = "ringa-dial-selection";
 const CLIPBOARD_MENU_ID = "ringa-clipboard-selection";
@@ -5,8 +7,6 @@ const IMAGE_MENU_ID = "ringa-clipboard-image";
 const DIAL_MENU_TITLE = "Dial via Ringa";
 const CLIPBOARD_MENU_TITLE = "Send selection to phone clipboard";
 const IMAGE_MENU_TITLE = "Send image to phone clipboard";
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 function normalizeDialNumber(selectionText) {
   if (!selectionText) {
@@ -72,18 +72,26 @@ async function buildImagePayload(info, tab) {
     if (!granted) {
       throw new Error("Permission to read the image was not granted.");
     }
+  } else if (imageUrl.protocol === "file:") {
+    const granted = await chrome.permissions.request({ origins: ["file:///*"] });
+    if (!granted) {
+      throw new Error("Permission to read local images was not granted.");
+    }
+    if (!await chrome.extension.isAllowedFileSchemeAccess()) {
+      throw new Error("Enable 'Allow access to file URLs' in Ringa's Chrome extension details, then try again.");
+    }
   } else if (imageUrl.protocol !== "data:") {
-    throw new Error("This image source is not supported. Use an HTTP, HTTPS, or data image.");
+    throw new Error("This image source is not supported. Use an HTTP, HTTPS, file, or data image.");
   }
 
-  const response = await fetch(info.srcUrl, { credentials: "include" });
+  let response;
+  try {
+    response = await fetch(info.srcUrl, { credentials: "include" });
+  } catch (error) {
+    throw new Error(`Could not read the image from ${imageUrl.protocol}//${imageUrl.host || "local source"}. The site may block direct downloads. Try copying the image and use 'Send computer clipboard' in Ringa.`);
+  }
   if (!response.ok) {
     throw new Error(`Could not read image: HTTP ${response.status}`);
-  }
-
-  const mimeType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (!IMAGE_MIME_TYPES.has(mimeType)) {
-    throw new Error(`Unsupported image type: ${mimeType || "unknown"}`);
   }
 
   const reportedLength = Number(response.headers.get("Content-Length"));
@@ -91,9 +99,9 @@ async function buildImagePayload(info, tab) {
     throw new Error("Image exceeds the 4 MB limit.");
   }
 
+  const reader = response.body.getReader();
   const chunks = [];
   let length = 0;
-  const reader = response.body.getReader();
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -104,34 +112,16 @@ async function buildImagePayload(info, tab) {
     }
     chunks.push(value);
   }
-  if (!length) {
-    throw new Error("The image is empty.");
-  }
-
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-
-  return {
-    source: "chrome-extension",
-    sent_at: new Date().toISOString(),
-    request_type: "clipboard_image",
-    image_mime_type: mimeType,
-    image_data_b64: btoa(binary),
-    trigger: "image_context_menu",
-    page_url: info.pageUrl || tab?.url || null
-  };
+  const blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+  return imagePayloadFromBlob(blob, "image_context_menu", info.pageUrl || tab?.url || null);
 }
 
 function describeSendError(error) {
   const detail = error instanceof Error ? error.message : String(error);
+  if (detail.includes("auto-discovery failed") || detail.includes("rediscovery failed") || detail.includes("ADB fallback:")) {
+    console.error("Ringa could not reach the phone:", detail);
+    return "Mobilen hittades inte. Kontrollera att den är ansluten till samma nätverk som datorn (eller via USB/ADB) och att Ringa körs på mobilen.";
+  }
   if (
     detail === "Failed to fetch" ||
     detail.includes("NetworkError") ||

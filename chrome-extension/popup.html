@@ -19,6 +19,8 @@
       <label for="clipboardText">Text for phone clipboard</label>
       <textarea id="clipboardText" rows="5" placeholder="Paste text here"></textarea>
       <button id="sendClipboardBtn" type="button">Send to phone clipboard</button>
+      <button id="sendComputerClipboardBtn" type="button">Send computer clipboard</button>
+      <p class="hint">Sends an image if one is copied; otherwise sends text.</p>
       <label class="context-toggle" for="clipboardContextMenu">
         <span>Show selected text in right-click menu</span>
         <input id="clipboardContextMenu" type="checkbox" role="switch" checked disabled />
@@ -29,6 +31,7 @@
       </label>
       <p id="status" role="status" aria-live="polite"></p>
     </main>
+    <script src="image-payload.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -276,12 +277,6 @@ class MessageHandler(BaseHTTPRequestHandler):
         self.wfile.write(body.encode("utf-8"))
 
     def _forward_to_android(self, payload: Dict[str, Any]) -> Optional[ForwardResult]:
-        target_url, discover_error = self._resolve_forward_url()
-        if target_url is None:
-            if self.auto_discover:
-                return ForwardResult(False, f"auto-discovery failed: {discover_error or 'unknown error'}")
-            return None
-
         forwarded_payload: Dict[str, Any] = dict(payload)
         if not forwarded_payload.get("source"):
             forwarded_payload["source"] = "terminal-host"
@@ -292,6 +287,15 @@ class MessageHandler(BaseHTTPRequestHandler):
             if payload.get("request_type") == "clipboard_image"
             else payload
         )
+
+        target_url, discover_error = self._resolve_forward_url()
+        if target_url is None:
+            if self.auto_discover:
+                adb_result = self._send_via_adb(forwarded_payload)
+                if adb_result.ok:
+                    return adb_result
+                return ForwardResult(False, f"auto-discovery failed: {discover_error or 'unknown error'}; ADB fallback: {adb_result.detail}")
+            return None
 
         send_result = self._send_forward_payload(target_url, forwarded_payload)
         if send_result.ok:
@@ -304,21 +308,60 @@ class MessageHandler(BaseHTTPRequestHandler):
                 retry_result = self._send_forward_payload(retry_url, forwarded_payload)
                 if retry_result.ok:
                     return self._with_target_detail(retry_url, retry_result)
+                adb_result = self._send_via_adb(forwarded_payload)
+                if adb_result.ok:
+                    return adb_result
                 return ForwardResult(
                     False,
-                    f"{target_url} -> {send_result.detail}; retry {retry_url} -> {retry_result.detail}",
+                    f"{target_url} -> {send_result.detail}; retry {retry_url} -> {retry_result.detail}; ADB fallback: {adb_result.detail}",
                     response_status=(retry_result.response_status or send_result.response_status),
                     response_body=(retry_result.response_body or send_result.response_body),
                 )
             if retry_error:
-                return ForwardResult(
-                    False,
-                    f"{target_url} -> {send_result.detail}; rediscovery failed: {retry_error}",
-                    response_status=send_result.response_status,
-                    response_body=send_result.response_body,
-                )
+                adb_result = self._send_via_adb(forwarded_payload)
+                if adb_result.ok:
+                    return adb_result
+                return ForwardResult(False, f"{target_url} -> {send_result.detail}; rediscovery failed: {retry_error}; ADB fallback: {adb_result.detail}")
+            adb_result = self._send_via_adb(forwarded_payload)
+            if adb_result.ok:
+                return adb_result
+            return ForwardResult(False, f"{target_url} -> {send_result.detail}; ADB fallback: {adb_result.detail}")
 
         return self._with_target_detail(target_url, send_result)
+
+    def _send_via_adb(self, payload: Dict[str, Any]) -> ForwardResult:
+        if shutil.which("adb") is None:
+            return ForwardResult(False, "adb is not installed")
+        try:
+            devices = subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=3, check=True)
+            connected = [
+                parts[0]
+                for line in devices.stdout.splitlines()[1:]
+                if len(parts := line.split()) >= 2 and parts[1] == "device"
+            ]
+            selected = os.environ.get("RINGA_ADB_SERIAL", "")
+            if selected:
+                if selected not in connected:
+                    return ForwardResult(False, f"ADB device {selected} is not connected")
+            elif len(connected) == 1:
+                selected = connected[0]
+            else:
+                return ForwardResult(False, f"expected one connected ADB device, found {len(connected)}")
+
+            port_result = subprocess.run(["adb", "-s", selected, "forward", "tcp:0", "tcp:9090"], capture_output=True, text=True, timeout=3, check=True)
+            port = port_result.stdout.strip()
+            if not port.isdigit():
+                return ForwardResult(False, f"adb did not return a TCP port: {port!r}")
+            try:
+                result = self._send_forward_payload(f"http://127.0.0.1:{port}/message", payload)
+                return ForwardResult(result.ok, f"ADB device {selected} -> {result.detail}", result.response_status, result.response_body)
+            finally:
+                try:
+                    subprocess.run(["adb", "-s", selected, "forward", "--remove", f"tcp:{port}"], capture_output=True, timeout=3, check=False)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            return ForwardResult(False, str(exc))
 
     def _with_target_detail(self, target_url: str, result: ForwardResult) -> ForwardResult:
         return ForwardResult(

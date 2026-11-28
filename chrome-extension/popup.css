@@ -120,6 +120,12 @@ button:hover {
   background: var(--accent-hover);
 }
 
+.hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 #status {
   min-height: 18px;
   margin: 9px 0 0;

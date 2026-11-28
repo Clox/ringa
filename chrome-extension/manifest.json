@@ -11,7 +11,8 @@
   },
   "permissions": [
     "contextMenus",
-    "storage"
+    "storage",
+    "clipboardRead"
   ],
   "action": {
     "default_title": "Ringa",
@@ -30,6 +31,7 @@
   ],
   "optional_host_permissions": [
     "http://*/*",
-    "https://*/*"
+    "https://*/*",
+    "file:///*"
   ]
 }
