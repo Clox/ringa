@@ -6,9 +6,8 @@ const statusEl = document.getElementById("status");
 const sendDialBtn = document.getElementById("sendDialBtn");
 const sendClipboardBtn = document.getElementById("sendClipboardBtn");
 const sendComputerClipboardBtn = document.getElementById("sendComputerClipboardBtn");
-const dialContextMenu = document.getElementById("dialContextMenu");
-const clipboardContextMenu = document.getElementById("clipboardContextMenu");
-const imageContextMenu = document.getElementById("imageContextMenu");
+const fetchPhoneClipboardBtn = document.getElementById("fetchPhoneClipboardBtn");
+const settingsBtn = document.getElementById("settingsBtn");
 const CLIPBOARD_DRAFT_KEY = "ringa.clipboardDraft";
 
 try {
@@ -34,6 +33,7 @@ function setButtonsDisabled(disabled) {
   sendDialBtn.disabled = disabled;
   sendClipboardBtn.disabled = disabled;
   sendComputerClipboardBtn.disabled = disabled;
+  fetchPhoneClipboardBtn.disabled = disabled;
 }
 
 function describeSendError(error) {
@@ -167,51 +167,73 @@ async function sendComputerClipboardRequest() {
   }, "Text sent to phone clipboard.");
 }
 
-async function loadContextMenuSettings() {
+function decodeClipboardText(encodedText) {
+  const binary = atob(encodedText);
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+async function fetchPhoneClipboardRequest() {
+  setButtonsDisabled(true);
+  setStatus("Fetching phone clipboard...", true);
+
   try {
-    const settings = await chrome.storage.local.get({
-      dialContextMenu: true,
-      clipboardContextMenu: true,
-      imageContextMenu: true,
-      lastImageTransfer: null
+    const response = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...basePayload(),
+        request_type: "clipboard_fetch",
+        trigger: "extension_popup"
+      })
     });
-    dialContextMenu.checked = settings.dialContextMenu !== false;
-    clipboardContextMenu.checked = settings.clipboardContextMenu !== false;
-    imageContextMenu.checked = settings.imageContextMenu !== false;
-    dialContextMenu.disabled = false;
-    clipboardContextMenu.disabled = false;
-    imageContextMenu.disabled = false;
-    if (settings.lastImageTransfer) {
-      setStatus(settings.lastImageTransfer.message, settings.lastImageTransfer.ok);
+
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) {
+      throw new Error(result.error || `HTTP ${response.status}`);
+    }
+    if (typeof result.clipboard_text_b64 !== "string") {
+      throw new Error("Phone response did not include clipboard text.");
+    }
+
+    const clipboardText = decodeClipboardText(result.clipboard_text_b64);
+    await navigator.clipboard.writeText(clipboardText);
+    setStatus("Phone clipboard copied to computer.", true);
+  } catch (error) {
+    const detail = describeSendError(error);
+    setStatus(detail.startsWith("Mobilen hittades inte.") ? detail : `Failed to fetch phone clipboard: ${detail}`, false);
+  } finally {
+    setButtonsDisabled(false);
+  }
+}
+
+async function loadPopupState() {
+  try {
+    const state = await chrome.storage.local.get({ lastImageTransfer: null });
+    if (state.lastImageTransfer) {
+      setStatus(state.lastImageTransfer.message, state.lastImageTransfer.ok);
       await chrome.action.setBadgeText({ text: "" });
       await chrome.storage.local.remove("lastImageTransfer");
     }
   } catch (error) {
-    setStatus(`Could not load menu settings: ${error.message}`, false);
+    setStatus(`Could not load extension state: ${error.message}`, false);
   }
 }
 
-async function saveContextMenuSetting(event) {
-  const toggle = event.currentTarget;
-  const enabled = toggle.checked;
-  toggle.disabled = true;
+async function openSettings() {
   try {
-    await chrome.storage.local.set({ [toggle.id]: enabled });
+    await chrome.runtime.openOptionsPage();
   } catch (error) {
-    toggle.checked = !enabled;
-    setStatus(`Could not save menu setting: ${error.message}`, false);
-  } finally {
-    toggle.disabled = false;
+    setStatus(`Could not open settings: ${error.message}`, false);
   }
 }
 
 sendDialBtn.addEventListener("click", sendDialRequest);
 sendClipboardBtn.addEventListener("click", sendClipboardRequest);
 sendComputerClipboardBtn.addEventListener("click", sendComputerClipboardRequest);
-dialContextMenu.addEventListener("change", saveContextMenuSetting);
-clipboardContextMenu.addEventListener("change", saveContextMenuSetting);
-imageContextMenu.addEventListener("change", saveContextMenuSetting);
-loadContextMenuSettings();
+fetchPhoneClipboardBtn.addEventListener("click", fetchPhoneClipboardRequest);
+settingsBtn.addEventListener("click", openSettings);
+loadPopupState();
 
 phoneInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {

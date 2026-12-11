@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ringa settings</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <main class="settings-page">
+      <header class="settings-header">
+        <div class="settings-mark" aria-hidden="true">R</div>
+        <div>
+          <p class="eyebrow">Ringa</p>
+          <h1>Settings</h1>
+        </div>
+      </header>
+
+      <section class="settings-card" aria-labelledby="contextMenuHeading">
+        <h2 id="contextMenuHeading">Right-click menu</h2>
+        <p class="section-description">Choose which Ringa actions appear in Chrome's right-click menu.</p>
+
+        <label class="setting-toggle" for="dialContextMenu">
+          <span class="setting-copy">
+            <strong>Dial selected number</strong>
+            <small>Show “Dial via Ringa” when a phone number is selected.</small>
+          </span>
+          <input id="dialContextMenu" type="checkbox" role="switch" checked disabled />
+        </label>
+
+        <label class="setting-toggle" for="clipboardContextMenu">
+          <span class="setting-copy">
+            <strong>Send selected text to phone</strong>
+            <small>Show the clipboard action when text is selected.</small>
+          </span>
+          <input id="clipboardContextMenu" type="checkbox" role="switch" checked disabled />
+        </label>
+
+        <label class="setting-toggle" for="imageContextMenu">
+          <span class="setting-copy">
+            <strong>Send image to phone</strong>
+            <small>Show the clipboard action when you right-click an image.</small>
+          </span>
+          <input id="imageContextMenu" type="checkbox" role="switch" checked disabled />
+        </label>
+      </section>
+
+      <p id="settingsStatus" class="settings-status" role="status" aria-live="polite"></p>
+    </main>
+    <script src="settings.js"></script>
+  </body>
+</html>

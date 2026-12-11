@@ -12,7 +12,8 @@
   "permissions": [
     "contextMenus",
     "storage",
-    "clipboardRead"
+    "clipboardRead",
+    "clipboardWrite"
   ],
   "action": {
     "default_title": "Ringa",
@@ -21,6 +22,10 @@
       "32": "icons/icon32.png"
     },
     "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
   },
   "background": {
     "service_worker": "background.js"

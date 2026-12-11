@@ -8,27 +8,83 @@
   </head>
   <body>
     <main>
-      <h1>Ringa</h1>
+      <header class="popup-header">
+        <h1>Ringa</h1>
+        <button
+          id="settingsBtn"
+          class="settings-button"
+          type="button"
+          aria-label="Open Ringa settings"
+          title="Settings"
+        >
+          <span class="settings-glyph" aria-hidden="true">&#x2699;&#xFE0E;</span>
+        </button>
+      </header>
       <label for="phoneNumber">Phone number</label>
       <input id="phoneNumber" type="text" placeholder="+1 555 123 4567" />
       <button id="sendDialBtn" type="button">Send dial request</button>
-      <label class="context-toggle" for="dialContextMenu">
-        <span>Show dial in right-click menu</span>
-        <input id="dialContextMenu" type="checkbox" role="switch" checked disabled />
-      </label>
-      <label for="clipboardText">Text for phone clipboard</label>
-      <textarea id="clipboardText" rows="5" placeholder="Paste text here"></textarea>
-      <button id="sendClipboardBtn" type="button">Send to phone clipboard</button>
-      <button id="sendComputerClipboardBtn" type="button">Send computer clipboard</button>
-      <p class="hint">Sends an image if one is copied; otherwise sends text.</p>
-      <label class="context-toggle" for="clipboardContextMenu">
-        <span>Show selected text in right-click menu</span>
-        <input id="clipboardContextMenu" type="checkbox" role="switch" checked disabled />
-      </label>
-      <label class="context-toggle" for="imageContextMenu">
-        <span>Show image in right-click menu</span>
-        <input id="imageContextMenu" type="checkbox" role="switch" checked disabled />
-      </label>
+      <section class="text-transfer" aria-labelledby="textTransferHeading">
+        <h2 id="textTransferHeading">Text to send</h2>
+        <textarea id="clipboardText" rows="5" aria-label="Text to send" placeholder="Paste or type text here"></textarea>
+        <button
+          id="sendClipboardBtn"
+          class="text-send-button"
+          type="button"
+          title="Send the text in the field above to the phone clipboard."
+        >
+          <svg class="text-send-icon" viewBox="0 0 72 36" aria-hidden="true" focusable="false">
+            <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+              <rect x="2" y="4" width="21" height="28" rx="3" />
+              <path d="M7 11h11M7 16h11M7 21h7" />
+              <path d="M27 18h16m-6-6 6 6-6 6" />
+              <rect x="50" y="2" width="17" height="32" rx="4" />
+              <path d="M54 10h9v12h-9zM57 7h3M57 28h3" />
+            </g>
+          </svg>
+          <span>Send this text to phone</span>
+        </button>
+      </section>
+
+      <section class="clipboard-transfer" aria-labelledby="clipboardTransferHeading">
+        <h2 id="clipboardTransferHeading">Clipboard transfer</h2>
+        <div class="clipboard-transfer-actions">
+          <button
+            id="sendComputerClipboardBtn"
+            class="direction-button"
+            type="button"
+            title="Send the current computer clipboard to the phone. Images are sent when available; otherwise text is sent."
+          >
+            <svg class="direction-icon" viewBox="0 0 96 42" aria-hidden="true" focusable="false">
+              <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                <rect x="2" y="6" width="31" height="23" rx="2" />
+                <path d="M12 35h11M17.5 29v6M7 11h21v13H7zM11 15h8M11 19h12" />
+                <path d="M38 18h18m-6-6 6 6-6 6" />
+                <rect x="65" y="3" width="18" height="36" rx="4" />
+                <path d="M69 10h10v20H69zM72 7h4M72 34h4" />
+              </g>
+            </svg>
+            <span>Computer → phone</span>
+          </button>
+          <button
+            id="fetchPhoneClipboardBtn"
+            class="direction-button"
+            type="button"
+            title="Fetch text from the phone clipboard and copy it to the computer clipboard."
+          >
+            <svg class="direction-icon" viewBox="0 0 96 42" aria-hidden="true" focusable="false">
+              <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                <rect x="2" y="6" width="31" height="23" rx="2" />
+                <path d="M12 35h11M17.5 29v6M7 11h21v13H7zM11 15h8M11 19h12" />
+                <path d="M56 18H38m6-6-6 6 6 6" />
+                <rect x="65" y="3" width="18" height="36" rx="4" />
+                <path d="M69 10h10v20H69zM72 7h4M72 34h4" />
+              </g>
+            </svg>
+            <span>Phone → computer</span>
+          </button>
+        </div>
+      </section>
+      <p class="hint">Computer clipboard sends images when available; phone clipboard transfers text.</p>
       <p id="status" role="status" aria-live="polite"></p>
     </main>
     <script src="image-payload.js"></script>
