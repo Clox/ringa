@@ -13,7 +13,9 @@
     "contextMenus",
     "storage",
     "clipboardRead",
-    "clipboardWrite"
+    "clipboardWrite",
+    "activeTab",
+    "scripting"
   ],
   "action": {
     "default_title": "Ringa",

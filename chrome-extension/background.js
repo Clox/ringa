@@ -193,9 +193,121 @@ async function postPayload(payload) {
 }
 
 async function reportImageResult(ok, message) {
-  await chrome.storage.local.set({ lastImageTransfer: { ok, message } });
-  await chrome.action.setBadgeBackgroundColor({ color: ok ? "#278540" : "#c53929" });
-  await chrome.action.setBadgeText({ text: ok ? "✓" : "!" });
+  try {
+    await chrome.storage.local.set({ lastImageTransfer: { ok, message } });
+    await chrome.action.setBadgeBackgroundColor({ color: ok ? "#278540" : "#c53929" });
+    await chrome.action.setBadgeText({ text: ok ? "✓" : "!" });
+  } catch (error) {
+    console.warn("Could not update Ringa's image transfer status:", error);
+  }
+}
+
+async function showClipboardTransferToast(tab, isImage, ok, detail = "") {
+  if (!tab?.id) return;
+
+  const contentType = isImage ? "Image" : "Text";
+  const title = ok ? "Sent to phone" : "Could not send to phone";
+  const message = ok
+    ? `Ringa received your ${contentType.toLowerCase()}. If your phone is locked, it will be copied after you unlock it.`
+    : `${contentType} could not be sent: ${detail}`;
+  try {
+    await new Promise((resolve, reject) => {
+      chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] },
+        func: (toastTitle, toastMessage, success) => {
+          const existing = document.getElementById("__ringa_extension_transfer_toast__");
+          existing?.remove();
+
+          const host = document.createElement("div");
+          host.id = "__ringa_extension_transfer_toast__";
+          host.setAttribute("role", success ? "status" : "alert");
+          host.setAttribute("aria-live", success ? "polite" : "assertive");
+          host.style.position = "fixed";
+          host.style.top = "16px";
+          host.style.right = "16px";
+          host.style.zIndex = "2147483647";
+          host.style.maxWidth = "min(380px, calc(100vw - 32px))";
+          host.style.fontFamily = "system-ui, sans-serif";
+          host.style.color = "#17202a";
+
+          const shadow = host.attachShadow({ mode: "closed" });
+          const style = document.createElement("style");
+          style.textContent = `
+          .toast {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            box-sizing: border-box;
+            width: max-content;
+            max-width: 100%;
+            padding: 14px 16px;
+            border: 1px solid rgba(0, 0, 0, .12);
+            border-radius: 12px;
+            background: #fff;
+            box-shadow: 0 8px 28px rgba(0, 0, 0, .22);
+            opacity: 0;
+            transform: translateY(-6px);
+            transition: opacity .18s ease, transform .18s ease;
+          }
+          .toast.show { opacity: 1; transform: translateY(0); }
+          .icon {
+            display: grid;
+            flex: 0 0 22px;
+            width: 22px;
+            height: 22px;
+            place-items: center;
+            border-radius: 50%;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 700;
+          }
+          .success { background: #278540; }
+          .failure { background: #c53929; }
+          .copy { min-width: 0; }
+          .title { margin: 0 0 3px; font-size: 14px; font-weight: 650; line-height: 1.3; }
+          .message { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; }
+          @media (prefers-reduced-motion: reduce) {
+            .toast { transition: none; }
+          }
+          `;
+
+          const toast = document.createElement("div");
+          toast.className = "toast";
+          const icon = document.createElement("span");
+          icon.className = `icon ${success ? "success" : "failure"}`;
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = success ? "✓" : "!";
+          const copy = document.createElement("div");
+          copy.className = "copy";
+          const title = document.createElement("p");
+          title.className = "title";
+          title.textContent = toastTitle;
+          const message = document.createElement("p");
+          message.className = "message";
+          message.textContent = toastMessage.slice(0, 240);
+          copy.append(title, message);
+          toast.append(icon, copy);
+          shadow.append(style, toast);
+          document.documentElement.append(host);
+          requestAnimationFrame(() => toast.classList.add("show"));
+
+          window.setTimeout(() => {
+            toast.classList.remove("show");
+            window.setTimeout(() => host.remove(), 220);
+          }, 4200);
+        },
+        args: [title, message, ok]
+      }, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+        } else {
+          resolve();
+        }
+      });
+    });
+  } catch (error) {
+    console.warn("Could not show Ringa transfer toast in this tab:", error);
+  }
 }
 
 let contextMenuUpdate = Promise.resolve();
@@ -228,7 +340,9 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked && typeof chrome.contex
         payload = await buildImagePayload(info, tab);
       } catch (error) {
         console.error("Failed to read image for Ringa:", error);
-        await reportImageResult(false, error instanceof Error ? error.message : String(error));
+        const detail = error instanceof Error ? error.message : String(error);
+        await reportImageResult(false, detail);
+        await showClipboardTransferToast(tab, true, false, detail);
         return;
       }
     } else {
@@ -239,11 +353,17 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked && typeof chrome.contex
       if (info.menuItemId === IMAGE_MENU_ID) {
         await reportImageResult(true, "Image sent to phone clipboard.");
       }
+      if (info.menuItemId === CLIPBOARD_MENU_ID || info.menuItemId === IMAGE_MENU_ID) {
+        await showClipboardTransferToast(tab, info.menuItemId === IMAGE_MENU_ID, true);
+      }
     } catch (error) {
       const detail = describeSendError(error);
       console.error("Failed to send Ringa request from context menu:", detail);
       if (info.menuItemId === IMAGE_MENU_ID) {
         await reportImageResult(false, detail);
+      }
+      if (info.menuItemId === CLIPBOARD_MENU_ID || info.menuItemId === IMAGE_MENU_ID) {
+        await showClipboardTransferToast(tab, info.menuItemId === IMAGE_MENU_ID, false, detail);
       }
     }
   });
