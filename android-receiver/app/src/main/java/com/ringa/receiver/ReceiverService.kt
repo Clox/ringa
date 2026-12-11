@@ -7,17 +7,20 @@ import android.app.PendingIntent
 import android.app.Service
 import android.app.ActivityOptions
 import android.app.AlarmManager
-import android.content.ClipData
+import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Base64
@@ -37,11 +40,44 @@ class ReceiverService : Service() {
     private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
     private var cpuWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val unlockRetryHandler = Handler(Looper.getMainLooper())
+    private var unlockRetryAttempts = 0
+    private val unlockRetryRunnable = object : Runnable {
+        override fun run() {
+            val applied = applyPendingClipboardIfUnlocked("unlock retry")
+            if (applied || !PendingClipboardQueue.hasPending(applicationContext)) {
+                unlockRetryAttempts = 0
+                return
+            }
+
+            unlockRetryAttempts++
+            if (unlockRetryAttempts >= UNLOCK_RETRY_LIMIT) {
+                ReceiverState.log("[${nowString()}] Pending clipboard remains queued after unlock retries")
+                unlockRetryAttempts = 0
+                return
+            }
+            unlockRetryHandler.postDelayed(this, UNLOCK_RETRY_DELAY_MS)
+        }
+    }
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_USER_PRESENT || action == Intent.ACTION_SCREEN_ON) {
+                val event = if (action == Intent.ACTION_USER_PRESENT) "phone unlocked" else "screen on"
+                ReceiverState.log("[${nowString()}] Android reported $event; checking pending clipboard")
+                unlockRetryHandler.removeCallbacks(unlockRetryRunnable)
+                unlockRetryAttempts = 0
+                unlockRetryHandler.post(unlockRetryRunnable)
+            }
+        }
+    }
+    private var userPresentReceiverRegistered = false
 
     override fun onCreate() {
         super.onCreate()
         nsdManager = getSystemService(NSD_SERVICE) as NsdManager
         ensureNotificationChannel()
+        registerUserPresentReceiver()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -57,6 +93,8 @@ class ReceiverService : Service() {
     }
 
     override fun onDestroy() {
+        unlockRetryHandler.removeCallbacks(unlockRetryRunnable)
+        unregisterUserPresentReceiver()
         stopReceiver()
         super.onDestroy()
     }
@@ -89,6 +127,8 @@ class ReceiverService : Service() {
             stopSelf()
             return
         }
+
+        applyPendingClipboardIfUnlocked("service start")
 
         if (server != null) {
             updateStatusNotification("Listener already running")
@@ -234,18 +274,57 @@ class ReceiverService : Service() {
             return
         }
 
-        val clipboardManager = getSystemService(ClipboardManager::class.java)
-        if (clipboardManager == null) {
-            ReceiverState.log("[${nowString()}] Clipboard update failed: ClipboardManager unavailable")
-            return
-        }
-
         try {
-            clipboardManager.setPrimaryClip(ClipData.newPlainText("ringa", rawText))
-            ReceiverState.log("[${nowString()}] Clipboard updated (${rawText.length} chars)")
+            val result = PendingClipboardQueue.receiveText(this, rawText)
+            if (result.queuedUntilUnlock) {
+                ReceiverState.log("[${nowString()}] Clipboard queued until phone is unlocked (${result.size} chars)")
+            } else {
+                ReceiverState.log("[${nowString()}] Clipboard updated (${result.size} chars)")
+            }
         } catch (e: Exception) {
             ReceiverState.log("[${nowString()}] Clipboard update failed: ${e.message}")
         }
+    }
+
+    private fun applyPendingClipboardIfUnlocked(reason: String): Boolean {
+        try {
+            val result = PendingClipboardQueue.applyPendingIfUnlocked(this) ?: return false
+            val payload = if (result.isImage) "${result.size} bytes" else "${result.size} chars"
+            ReceiverState.log("[${nowString()}] Pending clipboard applied ($payload; $reason)")
+            return true
+        } catch (e: Exception) {
+            ReceiverState.log("[${nowString()}] Pending clipboard update failed: ${e.message}")
+            return false
+        }
+    }
+
+    private fun registerUserPresentReceiver() {
+        if (userPresentReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(userPresentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(userPresentReceiver, filter)
+            }
+            userPresentReceiverRegistered = true
+        } catch (e: Exception) {
+            ReceiverState.log("[${nowString()}] Unlock listener registration failed: ${e.message}")
+        }
+    }
+
+    private fun unregisterUserPresentReceiver() {
+        if (!userPresentReceiverRegistered) return
+        try {
+            unregisterReceiver(userPresentReceiver)
+        } catch (e: Exception) {
+            ReceiverState.log("[${nowString()}] Unlock listener removal failed: ${e.message}")
+        }
+        userPresentReceiverRegistered = false
     }
 
     private fun launchDialerViaPendingIntent(number: String) {
@@ -455,6 +534,8 @@ class ReceiverService : Service() {
         private const val ACTION_START = "com.ringa.receiver.action.START"
         private const val ACTION_STOP = "com.ringa.receiver.action.STOP"
         const val ACTION_RESTART = "com.ringa.receiver.action.RESTART"
+        private const val UNLOCK_RETRY_DELAY_MS = 250L
+        private const val UNLOCK_RETRY_LIMIT = 20
 
         fun start(context: Context) {
             val intent = Intent(context, ReceiverService::class.java).apply {
@@ -535,11 +616,16 @@ class AndroidMessageServer(
                 if (imageData.isEmpty()) {
                     throw IllegalArgumentException("clipboard image request missing image_data_b64")
                 }
-                val size = ImageClipboardProvider.copyToClipboard(context, mimeType, imageData)
+                val result = PendingClipboardQueue.receiveImage(context, mimeType, imageData)
+                val delivery = if (result.queuedUntilUnlock) {
+                    "queued until phone is unlocked"
+                } else {
+                    "updated"
+                }
                 onMessageLine(
                     IncomingRequest(
                         requestType = requestType,
-                        logLine = "[${nowString()}] $source: image clipboard updated ($size bytes, $mimeType)",
+                        logLine = "[${nowString()}] $source: image clipboard $delivery (${result.size} bytes, $mimeType)",
                         dialNumber = null,
                         clipboardText = null,
                     ),

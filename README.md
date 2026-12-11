@@ -78,6 +78,8 @@ python3 terminal-host/server.py \
 7. To copy the phone's clipboard to the computer, click `Phone → computer`. This transfers text; on non-rooted phones, keep the Ringa app open while fetching.
 8. To copy an image to the phone, right-click the image and choose `Send image to phone clipboard`. Chrome asks for access to that image's site on first use. Open the Ringa popup to see whether the transfer succeeded. If the site blocks reading the image directly, use Chrome's `Copy image` action and then `Computer → phone`.
 
+If the phone is locked, Ringa queues the latest text or image clipboard request and applies it after the phone is unlocked.
+
 Chrome groups the two text-selection actions under a `Ringa` submenu when both are enabled. With only one enabled, that action appears directly in the right-click menu. The image action appears when right-clicking an image. After updating the unpacked extension, click its reload button on `chrome://extensions`; restarting Chrome is not required.
 Click the gear in the Ringa popup to open settings and choose which actions appear in the right-click menu. Changes are saved locally and take effect immediately; the popup buttons remain available.
 Image copying supports PNG, JPEG, GIF, and WebP images up to 4 MB from HTTP, HTTPS, file, or data URLs. For a local image opened directly in Chrome, enable `Allow access to file URLs` on Ringa's extension details page. Blob URLs and images that require access Chrome cannot grant are not supported by the right-click action; copy the image to the computer clipboard and use the popup instead. The Android receiver must be updated to use the image clipboard feature.

@@ -81,6 +81,12 @@ class ImageClipboardProvider : ContentProvider() {
         private val EXTENSION_BY_MIME = MIME_BY_EXTENSION.entries.associate { (extension, mime) -> mime to extension }
 
         fun copyToClipboard(context: Context, mimeType: String, encodedData: String): Int {
+            val storedImage = storeImage(context, mimeType, encodedData)
+            setStoredImageOnClipboard(context, mimeType, storedImage.filename)
+            return storedImage.size
+        }
+
+        fun storeImage(context: Context, mimeType: String, encodedData: String): StoredClipboardImage {
             val extension = EXTENSION_BY_MIME[mimeType]
                 ?: throw IllegalArgumentException("unsupported image type")
             if (encodedData.length > ((MAX_IMAGE_BYTES + 2) / 3) * 4 + 4) {
@@ -101,23 +107,41 @@ class ImageClipboardProvider : ContentProvider() {
             }
             val file = File(directory, "${UUID.randomUUID()}.$extension")
             file.writeBytes(bytes)
-            val uri = Uri.Builder()
-                .scheme("content")
-                .authority("${context.packageName}.images")
-                .appendPath("image")
-                .appendPath(file.name)
-                .build()
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                ?: throw IllegalStateException("ClipboardManager unavailable")
-            clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "ringa image", uri))
 
             val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
             directory.listFiles()?.forEach { oldFile ->
                 if (oldFile != file && oldFile.lastModified() < cutoff) oldFile.delete()
             }
-            return bytes.size
+            return StoredClipboardImage(file.name, bytes.size)
+        }
+
+        fun setStoredImageOnClipboard(context: Context, mimeType: String, filename: String): Int {
+            val extension = EXTENSION_BY_MIME[mimeType]
+                ?: throw IllegalArgumentException("unsupported image type")
+            if (!IMAGE_FILE_NAME.matches(filename) || !filename.endsWith(".$extension")) {
+                throw IllegalArgumentException("invalid stored image")
+            }
+            val file = File(imageDirectory(context), filename)
+            if (!file.isFile) throw IllegalStateException("stored image is missing")
+            val uri = Uri.Builder()
+                .scheme("content")
+                .authority("${context.packageName}.images")
+                .appendPath("image")
+                .appendPath(filename)
+                .build()
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                ?: throw IllegalStateException("ClipboardManager unavailable")
+            clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "ringa image", uri))
+            return file.length().toInt()
+        }
+
+        fun deleteStoredImage(context: Context, filename: String?) {
+            if (filename == null || !IMAGE_FILE_NAME.matches(filename)) return
+            File(imageDirectory(context), filename).delete()
         }
 
         private fun imageDirectory(context: Context): File = File(context.filesDir, "clipboard_images")
     }
 }
+
+data class StoredClipboardImage(val filename: String, val size: Int)
